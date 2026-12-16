@@ -1,820 +1,405 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { gsap } from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
-  BookMarked,
+  AlertCircle,
+  ArrowRight,
   CalendarClock,
-  CalendarDays,
-  LifeBuoy,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
+  Compass,
+  GraduationCap,
+  GripVertical,
+  KeyRound,
   Loader2,
   MapPin,
-  Megaphone,
-  Plus,
-  ShieldCheck,
-  Trash2,
-  UserCog,
+  Sparkles,
+  UserPlus,
 } from "lucide-react";
-import { PortalShell } from "@/components/layout/portal-shell";
+import { CampusMateLogo } from "@/components/brand/campusmate-logo";
+import { SetupBanner } from "@/components/setup-banner";
 import { useAuth } from "@/components/providers/auth-provider";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  callAdminCreateAccount,
-  callAdminDeleteAccount,
-  callAdminSetUserRole,
-  callUpdateAttendance,
-  createRecord,
-  deleteRecord,
-  subscribeCollection,
-} from "@/lib/firebase/firestore";
-import { DAY_NAMES } from "@/lib/timetable-utils";
-import type {
-  AnnouncementRecord,
-  CampusUser,
-  ClassroomLocation,
-  CollegeEvent,
-  FacultyRecord,
-  StudentRecord,
-  SubjectRecord,
-  SupportContact,
-  TimetableSlot,
-  UserRole,
-} from "@/lib/types/campus";
+import { CinematicFooter } from "@/components/ui/motion-footer";
+import { loginStudentWithUsnAndName } from "@/lib/firebase/auth";
 
-type AdminTab = "users" | "academics" | "classrooms" | "events" | "announcements";
+if (typeof window !== "undefined") {
+  gsap.registerPlugin(ScrollTrigger);
+}
 
-export default function AdminDashboardPage() {
-  const { firebaseUser, profile } = useAuth();
-  const [tab, setTab] = useState<AdminTab>("users");
-  const [busy, setBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+type FeatureCard = {
+  icon: typeof CalendarClock;
+  title: string;
+  desc: string;
+};
 
-  const [users, setUsers] = useState<CampusUser[]>([]);
-  const [students, setStudents] = useState<StudentRecord[]>([]);
-  const [faculty, setFaculty] = useState<FacultyRecord[]>([]);
-  const [subjects, setSubjects] = useState<SubjectRecord[]>([]);
-  const [timetables, setTimetables] = useState<TimetableSlot[]>([]);
-  const [classrooms, setClassrooms] = useState<ClassroomLocation[]>([]);
-  const [events, setEvents] = useState<CollegeEvent[]>([]);
-  const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
-  const [support, setSupport] = useState<SupportContact[]>([]);
+const FEATURE_CARDS: FeatureCard[] = [
+  {
+    icon: CalendarClock,
+    title: "Smart Timetable & Reminders",
+    desc: "Live daily schedule with real-time countdown to your next class.",
+  },
+  {
+    icon: ClipboardList,
+    title: "Assignment Manager",
+    desc: "Submit files directly to Firebase Storage with deadline tracking.",
+  },
+  {
+    icon: MapPin,
+    title: "Classroom Finder",
+    desc: "Search real buildings, rooms, and interactive campus map directions.",
+  },
+  {
+    icon: CheckCircle2,
+    title: "Official Attendance Tracker",
+    desc: "Subject-wise percentages synced directly from faculty records.",
+  },
+];
 
-  // Create Account Form
-  const [newRole, setNewRole] = useState<UserRole>("student");
-  const [newName, setNewName] = useState("");
-  const [newEmail, setNewEmail] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [newUsn, setNewUsn] = useState("");
-  const [newDept, setNewDept] = useState("");
-  const [newSem, setNewSem] = useState("");
+export default function StudentLoginPage() {
+  const router = useRouter();
+  const { firebaseUser, role, loading: authLoading, configured } = useAuth();
+  const loginSectionRef = useRef<HTMLDivElement>(null);
+  const usnInputRef = useRef<HTMLInputElement>(null);
+  const featureGridRef = useRef<HTMLDivElement>(null);
 
-  // Subject Form
-  const [subCode, setSubCode] = useState("");
-  const [subName, setSubName] = useState("");
-  const [subDept, setSubDept] = useState("");
-  const [subSem, setSubSem] = useState("");
-  const [subCredits, setSubCredits] = useState("4");
-  const [subFaculty, setSubFaculty] = useState("");
-
-  // Timetable Form
-  const [ttDay, setTtDay] = useState("1");
-  const [ttStart, setTtStart] = useState("09:00");
-  const [ttEnd, setTtEnd] = useState("10:00");
-  const [ttSubjectId, setTtSubjectId] = useState("");
-  const [ttRoom, setTtRoom] = useState("");
-  const [ttBuilding, setTtBuilding] = useState("");
-
-  // Attendance Form
-  const [attStudentUid, setAttStudentUid] = useState("");
-  const [attSubjectId, setAttSubjectId] = useState("");
-  const [attAttended, setAttAttended] = useState("0");
-  const [attTotal, setAttTotal] = useState("0");
-
-  // Classroom Form
-  const [roomNo, setRoomNo] = useState("");
-  const [roomName, setRoomName] = useState("");
-  const [roomBuilding, setRoomBuilding] = useState("");
-  const [roomFloor, setRoomFloor] = useState("");
-  const [roomCap, setRoomCap] = useState("60");
-  const [roomType, setRoomType] = useState<ClassroomLocation["type"]>("Lecture Hall");
-  const [roomLat, setRoomLat] = useState("");
-  const [roomLng, setRoomLng] = useState("");
-  const [roomDir, setRoomDir] = useState("");
-
-  // Event Form
-  const [evTitle, setEvTitle] = useState("");
-  const [evCat, setEvCat] = useState("Technical");
-  const [evDate, setEvDate] = useState("");
-  const [evStart, setEvStart] = useState("10:00");
-  const [evEnd, setEvEnd] = useState("13:00");
-  const [evVenue, setEvVenue] = useState("");
-  const [evOrg, setEvOrg] = useState("");
-  const [evCap, setEvCap] = useState("");
-  const [evDesc, setEvDesc] = useState("");
-
-  // Announcement & Support Forms
-  const [annTitle, setAnnTitle] = useState("");
-  const [annCat, setAnnCat] = useState<AnnouncementRecord["category"]>("notice");
-  const [annBody, setAnnBody] = useState("");
-  const [supTitle, setSupTitle] = useState("");
-  const [supDept, setSupDept] = useState("");
-  const [supEmail, setSupEmail] = useState("");
-  const [supPhone, setSupPhone] = useState("");
-  const [supOffice, setSupOffice] = useState("");
-  const [supHours, setSupHours] = useState("");
+  const [usn, setUsn] = useState("");
+  const [studentName, setStudentName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [featureCards, setFeatureCards] = useState(FEATURE_CARDS);
+  const [draggedFeatureTitle, setDraggedFeatureTitle] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubs = [
-      subscribeCollection<CampusUser>("users", [], setUsers),
-      subscribeCollection<StudentRecord>("students", [], setStudents),
-      subscribeCollection<FacultyRecord>("faculty", [], setFaculty),
-      subscribeCollection<SubjectRecord>("subjects", [], setSubjects),
-      subscribeCollection<TimetableSlot>("timetables", [], setTimetables),
-      subscribeCollection<ClassroomLocation>("classrooms", [], setClassrooms),
-      subscribeCollection<CollegeEvent>("events", [], setEvents),
-      subscribeCollection<AnnouncementRecord>("announcements", [], setAnnouncements),
-      subscribeCollection<SupportContact>("support", [], setSupport),
-    ];
-    return () => unsubs.forEach((u) => u());
+    if (!authLoading && firebaseUser && role) {
+      router.replace("/dashboard");
+    }
+  }, [authLoading, firebaseUser, role, router]);
+
+  useEffect(() => {
+    const featureGrid = featureGridRef.current;
+    if (!featureGrid) return;
+
+    const context = gsap.context(() => {
+      const cards = gsap.utils.toArray<HTMLElement>(".login-feature-card");
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        gsap.set(cards, { clearProps: "all" });
+        return;
+      }
+
+      gsap.fromTo(
+        cards,
+        { autoAlpha: 0, y: 96, rotateX: 18, rotateY: 8, scale: 0.94 },
+        {
+          autoAlpha: 1,
+          y: 0,
+          rotateX: 0,
+          rotateY: 0,
+          scale: 1,
+          duration: 0.85,
+          stagger: 0.14,
+          ease: "power3.out",
+          scrollTrigger: {
+            trigger: featureGrid,
+            start: "top 82%",
+            once: true,
+          },
+        }
+      );
+    }, featureGrid);
+
+    return () => context.revert();
   }, []);
 
-  const runAction = async (label: string, fn: () => Promise<void>) => {
-    setBusy(true);
-    setStatusMsg(null);
+  const handleFocusLogin = () => {
+    loginSectionRef.current?.scrollIntoView({ behavior: "smooth" });
+    setTimeout(() => usnInputRef.current?.focus(), 450);
+  };
+
+  const reorderFeatureCard = (title: string, targetTitle: string) => {
+    setFeatureCards((cards) => {
+      const sourceIndex = cards.findIndex((card) => card.title === title);
+      const targetIndex = cards.findIndex((card) => card.title === targetTitle);
+      if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return cards;
+      const reordered = [...cards];
+      const [movedCard] = reordered.splice(sourceIndex, 1);
+      reordered.splice(targetIndex, 0, movedCard);
+      return reordered;
+    });
+  };
+
+  const moveFeatureCard = (title: string, offset: -1 | 1) => {
+    const index = featureCards.findIndex((card) => card.title === title);
+    const target = featureCards[index + offset];
+    if (target) reorderFeatureCard(title, target.title);
+  };
+
+  const handleStudentLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!usn.trim() || !studentName.trim()) {
+      setError("Please enter both your Student USN No and Student Name.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      await fn();
-      setStatusMsg(label);
+      await loginStudentWithUsnAndName(usn, studentName);
+      router.push("/dashboard");
     } catch (err: unknown) {
-      setStatusMsg(err instanceof Error ? err.message : "Operation failed.");
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Unable to sign in. Verify your USN and Name or check Firebase Cloud Functions setup.";
+      setError(message);
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
   };
 
   return (
-    <PortalShell
-      allowedRoles={["admin"]}
-      pageTitle="Admin Control Center"
-      pageSubtitle="Server-verified administration for users, roles, schedules, classrooms, events, and campus notices"
-    >
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: "users", label: "Users, Students & Roles", icon: UserCog },
-          { id: "academics", label: "Subjects, Timetables & Attendance", icon: CalendarClock },
-          { id: "classrooms", label: "Classrooms & Map", icon: MapPin },
-          { id: "events", label: "College Events", icon: CalendarDays },
-          { id: "announcements", label: "Notices & Support", icon: Megaphone },
-        ].map((item) => (
-          <Button
-            key={item.id}
-            variant={tab === item.id ? "default" : "outline"}
-            onClick={() => setTab(item.id as AdminTab)}
-            className="gap-2"
-          >
-            <item.icon className="h-4 w-4" />
-            {item.label}
-          </Button>
-        ))}
-      </div>
-
-      {statusMsg && (
-        <div className="rounded-xl border border-blue-500/40 bg-blue-950/30 p-3.5 text-sm text-blue-200">
-          {statusMsg}
+    <div className="campus-login-page min-h-screen flex flex-col bg-background text-foreground">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 border-b border-border/50 bg-background/75 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
+          <CampusMateLogo />
+          <nav className="flex items-center gap-2 sm:gap-3">
+            <Link href="/register">
+              <Button variant="ghost" size="sm" className="gap-1.5">
+                <UserPlus className="h-4 w-4" />
+                <span className="hidden sm:inline">Register</span>
+              </Button>
+            </Link>
+          </nav>
         </div>
-      )}
+      </header>
 
-      {/* TAB 1: USERS, STUDENTS, FACULTY & ROLES */}
-      {tab === "users" && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <Card className="campus-glass-card lg:col-span-5">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-purple-400" />
-                Provision Account
-              </CardTitle>
-              <CardDescription>
-                Calls Cloud Function <code className="font-mono">adminCreateAccount</code> to create Auth + claims + Firestore profile.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runAction("Account provisioned successfully.", async () => {
-                    await callAdminCreateAccount({
-                      email: newEmail,
-                      password: newPassword,
-                      fullName: newName,
-                      role: newRole,
-                      usn: newUsn,
-                      department: newDept,
-                      semester: newSem,
-                      section: "A",
-                    });
-                    setNewName("");
-                    setNewEmail("");
-                    setNewPassword("");
-                    setNewUsn("");
-                  });
-                }}
-                className="space-y-3"
+      {/* Hero + Student Login Section */}
+      <main className="relative flex-1 overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="campus-login-backdrop absolute inset-0"
+        />
+
+        <div className="relative z-10 mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-20">
+          {!configured && (
+            <div className="mb-10">
+              <SetupBanner />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
+            {/* Left Column: Platform Value & Real Capabilities */}
+            <div className="lg:col-span-7 space-y-8">
+              <div className="inline-flex items-center gap-2 rounded-full border border-blue-500/30 bg-blue-500/10 px-4 py-1.5 text-xs font-semibold tracking-wider text-blue-700 uppercase">
+                <Sparkles className="h-3.5 w-3.5 text-blue-700" />
+                Real-Time College Companion Platform
+              </div>
+
+              <div className="space-y-4 text-slate-900">
+                <h1 className="text-4xl font-black tracking-tight sm:text-5xl lg:text-6xl leading-[1.08]">
+                  Your Campus.{" "}
+                  <span className="text-blue-700">Your Schedule.</span>{" "}
+                  Your Success.
+                </h1>
+                <p className="max-w-2xl text-base sm:text-lg text-slate-600 leading-relaxed">
+                  CampusMate unifies your live class timetable, next-class countdown reminders,
+                  assignment submissions, verified campus classroom finder, college events, and
+                  attendance records synced from your college system, in one secure student portal.
+                </p>
+              </div>
+
+              <p className="text-xs font-medium text-slate-500">
+                Drag cards to rearrange, or use the arrow controls.
+              </p>
+              <div
+                ref={featureGridRef}
+                role="list"
+                aria-label="CampusMate features"
+                className="login-feature-grid grid grid-cols-1 gap-4 sm:grid-cols-2"
               >
-                <div className="space-y-1">
-                  <Label>Role</Label>
-                  <select
-                    className="flex h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
-                    value={newRole}
-                    onChange={(e) => setNewRole(e.target.value as UserRole)}
+                {featureCards.map((item, index) => (
+                  <div
+                    key={item.title}
+                    role="listitem"
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = "move";
+                      event.dataTransfer.setData("text/plain", item.title);
+                      setDraggedFeatureTitle(item.title);
+                    }}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const sourceTitle =
+                        event.dataTransfer.getData("text/plain") || draggedFeatureTitle;
+                      if (sourceTitle) reorderFeatureCard(sourceTitle, item.title);
+                      setDraggedFeatureTitle(null);
+                    }}
+                    onDragEnd={() => setDraggedFeatureTitle(null)}
+                    className={`login-feature-card rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-lg shadow-slate-900/5 transition-all hover:border-[#4f8ef7]/60 hover:bg-blue-50 ${
+                      draggedFeatureTitle === item.title ? "scale-[0.98] opacity-50" : ""
+                    }`}
                   >
-                    <option value="student">Student</option>
-                    <option value="faculty">Faculty</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <Label>Full Name</Label>
-                  <Input value={newName} onChange={(e) => setNewName(e.target.value)} required />
-                </div>
-                {newRole === "student" && (
-                  <div className="space-y-1">
-                    <Label>Student USN No</Label>
-                    <Input value={newUsn} onChange={(e) => setNewUsn(e.target.value)} required className="uppercase" />
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label>Department</Label>
-                    <Input value={newDept} onChange={(e) => setNewDept(e.target.value)} placeholder="CSE" />
-                  </div>
-                  <div className="space-y-1">
-                    <Label>Semester</Label>
-                    <Input value={newSem} onChange={(e) => setNewSem(e.target.value)} placeholder="5" />
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <Label>Email</Label>
-                  <Input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} required />
-                </div>
-                <div className="space-y-1">
-                  <Label>Initial Password</Label>
-                  <Input
-                    type="password"
-                    minLength={6}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    required
-                  />
-                </div>
-                <Button type="submit" className="w-full" disabled={busy}>
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create User Account"}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          <Card className="lg:col-span-7">
-            <CardHeader>
-              <CardTitle>Platform Users ({users.length})</CardTitle>
-              <CardDescription>
-                Students: {students.length} • Faculty: {faculty.length}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2.5 max-h-[540px] overflow-y-auto">
-              {users.map((u) => (
-                <div
-                  key={u.uid}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/45 p-3.5 text-xs"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-foreground">{u.displayName}</span>
-                      <Badge variant="outline" className="capitalize">
-                        {u.role}
-                      </Badge>
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <item.icon className="h-5 w-5 text-blue-600" />
+                      <div className="flex items-center gap-1">
+                        <GripVertical
+                          aria-hidden="true"
+                          className="h-4 w-4 text-slate-500"
+                        />
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Move ${item.title} up`}
+                          disabled={index === 0}
+                          onClick={() => moveFeatureCard(item.title, -1)}
+                          className="h-7 w-7 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                        >
+                          <ChevronUp className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Move ${item.title} down`}
+                          disabled={index === featureCards.length - 1}
+                          onClick={() => moveFeatureCard(item.title, 1)}
+                          className="h-7 w-7 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                        </Button>
+                      </div>
                     </div>
-                    <p className="text-muted-foreground">
-                      {u.usn ? `USN: ${u.usn} • ` : ""}
-                      {u.email}
+                    <h3 className="text-sm font-bold text-[#f7faff]">{item.title}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      {item.desc}
                     </p>
                   </div>
+                ))}
+              </div>
+            </div>
 
-                  <div className="flex items-center gap-2">
-                    <select
-                      className="h-8 rounded-lg border border-input bg-background px-2 text-xs"
-                      value={u.role}
-                      onChange={(e) =>
-                        runAction(`Updated ${u.displayName} role.`, async () => {
-                          await callAdminSetUserRole(u.uid, e.target.value as UserRole);
-                        })
-                      }
-                    >
-                      <option value="student">student</option>
-                      <option value="faculty">faculty</option>
-                      <option value="admin">admin</option>
-                    </select>
+            {/* Right Column: Student Login Card (STRICTLY ONLY USN NO & STUDENT NAME) */}
+            <div ref={loginSectionRef} id="student-login" className="lg:col-span-5">
+              <Card className="campus-login-card relative overflow-hidden border-primary/25">
+                <div className="h-1.5 w-full bg-gradient-to-r from-blue-500 via-blue-400 to-cyan-300" />
+                <CardHeader className="space-y-2 pb-4">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 px-3 py-1 text-xs font-semibold text-blue-700 border border-blue-500/30">
+                      <GraduationCap className="h-3.5 w-3.5" />
+                      Student Portal
+                    </span>
+                    <Compass className="h-4 w-4 text-blue-600" />
+                  </div>
+                  <CardTitle className="text-2xl font-extrabold">Student Login</CardTitle>
+                  <CardDescription>
+                    Enter your official Student USN No and Student Name to access CampusMate.
+                  </CardDescription>
+                </CardHeader>
+
+                <CardContent className="space-y-5">
+                  {error && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 text-xs text-red-200">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleStudentLogin} className="space-y-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="student-usn">Student USN No</Label>
+                      <Input
+                        ref={usnInputRef}
+                        id="student-usn"
+                        name="usn"
+                        type="text"
+                        placeholder="e.g. 1MS23CS045"
+                        value={usn}
+                        onChange={(e) => setUsn(e.target.value)}
+                        autoComplete="username"
+                        required
+                        className="uppercase tracking-wider font-semibold"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="student-name">Student Name</Label>
+                      <Input
+                        id="student-name"
+                        name="studentName"
+                        type="text"
+                        placeholder="Enter your full registered name"
+                        value={studentName}
+                        onChange={(e) => setStudentName(e.target.value)}
+                        autoComplete="name"
+                        required
+                      />
+                    </div>
+
                     <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={u.uid === firebaseUser?.uid}
-                      onClick={() =>
-                        runAction(`Deleted ${u.displayName}.`, async () => {
-                          await callAdminDeleteAccount(u.uid);
-                        })
-                      }
+                      type="submit"
+                      size="lg"
+                      className="w-full"
+                      disabled={submitting || !configured}
                     >
-                      <Trash2 className="h-4 w-4 text-red-400" />
+                      {submitting ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          Verifying with Firebase...
+                        </>
+                      ) : (
+                        <>
+                          Sign In as Student
+                          <ArrowRight className="h-4 w-4" />
+                        </>
+                      )}
                     </Button>
+                  </form>
+
+                  <div className="space-y-3 border-t border-border/60 pt-4 text-xs">
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <span>New student on CampusMate?</span>
+                      <Link
+                        href="/register"
+                        className="font-semibold text-blue-700 hover:text-blue-800 transition-colors"
+                      >
+                        Create Student Account →
+                      </Link>
+                    </div>
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <Link
+                        href="/forgot-password"
+                        className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Forgot Password?
+                      </Link>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
         </div>
-      )}
+      </main>
 
-      {/* TAB 2: SUBJECTS, TIMETABLES & ATTENDANCE */}
-      {tab === "academics" && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <Card className="campus-glass-card">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <BookMarked className="h-4 w-4 text-blue-400" />
-                Add Subject ({subjects.length})
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runAction("Subject added.", async () => {
-                    await createRecord("subjects", {
-                      code: subCode.trim().toUpperCase(),
-                      name: subName.trim(),
-                      department: subDept.trim(),
-                      semester: subSem.trim(),
-                      credits: Number(subCredits) || 4,
-                      facultyName: subFaculty.trim(),
-                    });
-                    setSubCode("");
-                    setSubName("");
-                  });
-                }}
-                className="space-y-3"
-              >
-                <Input placeholder="Code (e.g. CS501)" value={subCode} onChange={(e) => setSubCode(e.target.value)} required />
-                <Input placeholder="Subject Name" value={subName} onChange={(e) => setSubName(e.target.value)} required />
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Dept (CSE)" value={subDept} onChange={(e) => setSubDept(e.target.value)} required />
-                  <Input placeholder="Sem (5)" value={subSem} onChange={(e) => setSubSem(e.target.value)} required />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Credits" type="number" value={subCredits} onChange={(e) => setSubCredits(e.target.value)} />
-                  <Input placeholder="Faculty Name" value={subFaculty} onChange={(e) => setSubFaculty(e.target.value)} required />
-                </div>
-                <Button type="submit" className="w-full" disabled={busy}>
-                  Add Subject
-                </Button>
-              </form>
-              <div className="mt-4 space-y-2 max-h-48 overflow-y-auto">
-                {subjects.map((s) => (
-                  <div key={s.id} className="flex items-center justify-between text-xs border border-border/50 rounded-lg p-2">
-                    <span>{s.code} — {s.name}</span>
-                    <Button variant="ghost" size="icon" onClick={() => deleteRecord("subjects", s.id)}>
-                      <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="campus-glass-card">
-            <CardHeader>
-              <CardTitle>Upload Timetable Slot ({timetables.length})</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const subj = subjects.find((s) => s.id === ttSubjectId);
-                  if (!subj) return;
-                  runAction("Timetable slot saved.", async () => {
-                    await createRecord("timetables", {
-                      department: subj.department,
-                      semester: subj.semester,
-                      section: "A",
-                      dayOfWeek: Number(ttDay),
-                      startTime: ttStart,
-                      endTime: ttEnd,
-                      subjectId: subj.id,
-                      subjectCode: subj.code,
-                      subjectName: subj.name,
-                      facultyName: subj.facultyName,
-                      classroomName: ttRoom.trim(),
-                      building: ttBuilding.trim(),
-                    });
-                    setTtRoom("");
-                    setTtBuilding("");
-                  });
-                }}
-                className="space-y-3"
-              >
-                <select
-                  className="flex h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
-                  value={ttDay}
-                  onChange={(e) => setTtDay(e.target.value)}
-                >
-                  {[1, 2, 3, 4, 5, 6].map((d) => (
-                    <option key={d} value={d}>
-                      {DAY_NAMES[d]}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="flex h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
-                  value={ttSubjectId}
-                  onChange={(e) => setTtSubjectId(e.target.value)}
-                  required
-                >
-                  <option value="">Select Subject...</option>
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.code} — {s.name}
-                    </option>
-                  ))}
-                </select>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input type="time" value={ttStart} onChange={(e) => setTtStart(e.target.value)} required />
-                  <Input type="time" value={ttEnd} onChange={(e) => setTtEnd(e.target.value)} required />
-                </div>
-                <Input placeholder="Room (e.g. Room 204)" value={ttRoom} onChange={(e) => setTtRoom(e.target.value)} required />
-                <Input placeholder="Building (e.g. Main Block)" value={ttBuilding} onChange={(e) => setTtBuilding(e.target.value)} required />
-                <Button type="submit" className="w-full" disabled={busy}>
-                  Publish Timetable Slot
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          <Card className="campus-glass-card">
-            <CardHeader>
-              <CardTitle>Manage Student Attendance</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runAction("Attendance saved via Cloud Function.", async () => {
-                    await callUpdateAttendance({
-                      studentUid: attStudentUid,
-                      subjectId: attSubjectId,
-                      attendedClasses: Number(attAttended),
-                      totalClasses: Number(attTotal),
-                    });
-                  });
-                }}
-                className="space-y-3"
-              >
-                <select
-                  className="flex h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
-                  value={attStudentUid}
-                  onChange={(e) => setAttStudentUid(e.target.value)}
-                  required
-                >
-                  <option value="">Select Student...</option>
-                  {students.map((s) => (
-                    <option key={s.uid} value={s.uid}>
-                      {s.usn} — {s.fullName}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="flex h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
-                  value={attSubjectId}
-                  onChange={(e) => setAttSubjectId(e.target.value)}
-                  required
-                >
-                  <option value="">Select Subject...</option>
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.code} — {s.name}
-                    </option>
-                  ))}
-                </select>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input
-                    type="number"
-                    min={0}
-                    placeholder="Attended"
-                    value={attAttended}
-                    onChange={(e) => setAttAttended(e.target.value)}
-                    required
-                  />
-                  <Input
-                    type="number"
-                    min={0}
-                    placeholder="Total"
-                    value={attTotal}
-                    onChange={(e) => setAttTotal(e.target.value)}
-                    required
-                  />
-                </div>
-                <Button type="submit" className="w-full" disabled={busy}>
-                  Update Official Attendance
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* TAB 3: CLASSROOMS & CAMPUS MAP */}
-      {tab === "classrooms" && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <Card className="campus-glass-card lg:col-span-5">
-            <CardHeader>
-              <CardTitle>Add Real Classroom Location</CardTitle>
-              <CardDescription>Only verified rooms entered here appear in Classroom Finder.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runAction("Classroom location added.", async () => {
-                    await createRecord("classrooms", {
-                      roomNumber: roomNo.trim(),
-                      name: roomName.trim(),
-                      building: roomBuilding.trim(),
-                      floor: roomFloor.trim(),
-                      capacity: Number(roomCap) || 60,
-                      type: roomType,
-                      latitude: roomLat ? Number(roomLat) : null,
-                      longitude: roomLng ? Number(roomLng) : null,
-                      directionsNote: roomDir.trim(),
-                    });
-                    setRoomNo("");
-                    setRoomName("");
-                    setRoomDir("");
-                  });
-                }}
-                className="space-y-3"
-              >
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Room No (304)" value={roomNo} onChange={(e) => setRoomNo(e.target.value)} required />
-                  <Input placeholder="Name (AI Lab)" value={roomName} onChange={(e) => setRoomName(e.target.value)} required />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Building" value={roomBuilding} onChange={(e) => setRoomBuilding(e.target.value)} required />
-                  <Input placeholder="Floor (3rd)" value={roomFloor} onChange={(e) => setRoomFloor(e.target.value)} required />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input type="number" placeholder="Capacity" value={roomCap} onChange={(e) => setRoomCap(e.target.value)} />
-                  <select
-                    className="flex h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
-                    value={roomType}
-                    onChange={(e) => setRoomType(e.target.value as ClassroomLocation["type"])}
-                  >
-                    <option value="Lecture Hall">Lecture Hall</option>
-                    <option value="Lab">Lab</option>
-                    <option value="Seminar Room">Seminar Room</option>
-                    <option value="Auditorium">Auditorium</option>
-                    <option value="Department Office">Department Office</option>
-                  </select>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Latitude (optional)" value={roomLat} onChange={(e) => setRoomLat(e.target.value)} />
-                  <Input placeholder="Longitude (optional)" value={roomLng} onChange={(e) => setRoomLng(e.target.value)} />
-                </div>
-                <Textarea
-                  placeholder="Exact walking directions inside campus..."
-                  value={roomDir}
-                  onChange={(e) => setRoomDir(e.target.value)}
-                  required
-                />
-                <Button type="submit" className="w-full" disabled={busy}>
-                  <Plus className="h-4 w-4" />
-                  Save Classroom
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          <Card className="lg:col-span-7">
-            <CardHeader>
-              <CardTitle>Campus Classroom Directory ({classrooms.length})</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2.5 max-h-[520px] overflow-y-auto">
-              {classrooms.map((c) => (
-                <div key={c.id} className="flex items-start justify-between rounded-xl border border-border/60 p-3.5 text-xs">
-                  <div>
-                    <p className="font-bold text-sm">{c.roomNumber} — {c.name}</p>
-                    <p className="text-muted-foreground">{c.building} • Floor {c.floor} • {c.type}</p>
-                    <p className="mt-1 text-foreground/80">{c.directionsNote}</p>
-                  </div>
-                  <Button variant="ghost" size="icon" onClick={() => deleteRecord("classrooms", c.id)}>
-                    <Trash2 className="h-4 w-4 text-red-400" />
-                  </Button>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* TAB 4: COLLEGE EVENTS */}
-      {tab === "events" && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <Card className="campus-glass-card lg:col-span-5">
-            <CardHeader>
-              <CardTitle>Publish College Event</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runAction("College event published.", async () => {
-                    await createRecord("events", {
-                      title: evTitle.trim(),
-                      category: evCat.trim(),
-                      date: evDate,
-                      startTime: evStart,
-                      endTime: evEnd,
-                      venue: evVenue.trim(),
-                      organizer: evOrg.trim(),
-                      description: evDesc.trim(),
-                      registrationEnabled: true,
-                      maxCapacity: evCap ? Number(evCap) : null,
-                      registeredUids: [],
-                      createdBy: firebaseUser?.uid || "",
-                    });
-                    setEvTitle("");
-                    setEvDesc("");
-                  });
-                }}
-                className="space-y-3"
-              >
-                <Input placeholder="Event Title" value={evTitle} onChange={(e) => setEvTitle(e.target.value)} required />
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Category (Tech, Cultural)" value={evCat} onChange={(e) => setEvCat(e.target.value)} required />
-                  <Input type="date" value={evDate} onChange={(e) => setEvDate(e.target.value)} required />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input type="time" value={evStart} onChange={(e) => setEvStart(e.target.value)} required />
-                  <Input type="time" value={evEnd} onChange={(e) => setEvEnd(e.target.value)} required />
-                </div>
-                <Input placeholder="Venue (Main Auditorium)" value={evVenue} onChange={(e) => setEvVenue(e.target.value)} required />
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Organizer" value={evOrg} onChange={(e) => setEvOrg(e.target.value)} required />
-                  <Input type="number" placeholder="Max Seats (optional)" value={evCap} onChange={(e) => setEvCap(e.target.value)} />
-                </div>
-                <Textarea placeholder="Event description..." value={evDesc} onChange={(e) => setEvDesc(e.target.value)} required />
-                <Button type="submit" className="w-full" disabled={busy}>
-                  Publish Event
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          <Card className="lg:col-span-7">
-            <CardHeader>
-              <CardTitle>Published Events ({events.length})</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2.5 max-h-[520px] overflow-y-auto">
-              {events.map((ev) => (
-                <div key={ev.id} className="flex items-start justify-between rounded-xl border border-border/60 p-3.5 text-xs">
-                  <div>
-                    <p className="font-bold text-sm">{ev.title}</p>
-                    <p className="text-muted-foreground">
-                      {ev.date} • {ev.startTime}-{ev.endTime} • {ev.venue} ({(ev.registeredUids || []).length} registered)
-                    </p>
-                  </div>
-                  <Button variant="ghost" size="icon" onClick={() => deleteRecord("events", ev.id)}>
-                    <Trash2 className="h-4 w-4 text-red-400" />
-                  </Button>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* TAB 5: ANNOUNCEMENTS & SUPPORT DIRECTORY */}
-      {tab === "announcements" && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <Card className="campus-glass-card">
-            <CardHeader>
-              <CardTitle>Publish Official Announcement ({announcements.length})</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runAction("Announcement published.", async () => {
-                    await createRecord("announcements", {
-                      title: annTitle.trim(),
-                      category: annCat,
-                      body: annBody.trim(),
-                      authorUid: firebaseUser?.uid || "",
-                      authorName: profile?.displayName || "Admin",
-                      authorRole: "admin",
-                      pinned: annCat === "urgent",
-                    });
-                    setAnnTitle("");
-                    setAnnBody("");
-                  });
-                }}
-                className="space-y-3"
-              >
-                <Input placeholder="Announcement Title" value={annTitle} onChange={(e) => setAnnTitle(e.target.value)} required />
-                <select
-                  className="flex h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
-                  value={annCat}
-                  onChange={(e) => setAnnCat(e.target.value as AnnouncementRecord["category"])}
-                >
-                  <option value="notice">College Notice</option>
-                  <option value="academic">Academic</option>
-                  <option value="exam">Exam Cell</option>
-                  <option value="urgent">Urgent Alert (Pinned)</option>
-                </select>
-                <Textarea placeholder="Announcement details..." value={annBody} onChange={(e) => setAnnBody(e.target.value)} required />
-                <Button type="submit" disabled={busy}>
-                  Post Announcement
-                </Button>
-              </form>
-
-              <div className="space-y-2 max-h-48 overflow-y-auto">
-                {announcements.map((a) => (
-                  <div key={a.id} className="flex items-center justify-between rounded-lg border border-border/50 p-2.5 text-xs">
-                    <span className="truncate font-medium">{a.title}</span>
-                    <Button variant="ghost" size="icon" onClick={() => deleteRecord("announcements", a.id)}>
-                      <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="campus-glass-card">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <LifeBuoy className="h-4 w-4 text-cyan-400" />
-                Student Support Directory ({support.length})
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runAction("Support contact saved.", async () => {
-                    await createRecord("support", {
-                      title: supTitle.trim(),
-                      department: supDept.trim(),
-                      email: supEmail.trim(),
-                      phone: supPhone.trim(),
-                      officeLocation: supOffice.trim(),
-                      hours: supHours.trim(),
-                    });
-                    setSupTitle("");
-                    setSupEmail("");
-                    setSupPhone("");
-                  });
-                }}
-                className="space-y-3"
-              >
-                <Input placeholder="Office Name (e.g. Exam Helpdesk)" value={supTitle} onChange={(e) => setSupTitle(e.target.value)} required />
-                <Input placeholder="Department" value={supDept} onChange={(e) => setSupDept(e.target.value)} required />
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Email" value={supEmail} onChange={(e) => setSupEmail(e.target.value)} required />
-                  <Input placeholder="Phone" value={supPhone} onChange={(e) => setSupPhone(e.target.value)} required />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Input placeholder="Office Location" value={supOffice} onChange={(e) => setSupOffice(e.target.value)} required />
-                  <Input placeholder="Hours (9 AM - 5 PM)" value={supHours} onChange={(e) => setSupHours(e.target.value)} required />
-                </div>
-                <Button type="submit" disabled={busy}>
-                  Add Support Contact
-                </Button>
-              </form>
-
-              <div className="space-y-2 max-h-48 overflow-y-auto">
-                {support.map((s) => (
-                  <div key={s.id} className="flex items-center justify-between rounded-lg border border-border/50 p-2.5 text-xs">
-                    <span>{s.title} — {s.email}</span>
-                    <Button variant="ghost" size="icon" onClick={() => deleteRecord("support", s.id)}>
-                      <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-    </PortalShell>
+      {/* Motion Cinematic Footer Component */}
+      <CinematicFooter onFocusStudentLogin={handleFocusLogin} />
+    </div>
   );
 }
